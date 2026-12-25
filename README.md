@@ -85,6 +85,7 @@ En modelos de doble lente como la **Tapo C246D**, las dos lentes se exponen por 
 | **⛶ Pantalla** | Pantalla completa individual o del panel completo |
 | **🎮 Mover** | Controles PTZ por ONVIF (requiere **Cuenta de cámara**) |
 | **📸 Foto** | Descarga una captura en PNG |
+| **⏺️ Grabar** | Graba el video en vivo directamente a un archivo **`.mp4`** descargable en tu PC |
 | **🔄 Reconectar** | Reinicia el video de esa cámara al instante |
 | **🚪 Abrir Puerta** | Dispara una URL webhook HTTP local opcional (ej. relé Shelly/Wi-Fi) |
 

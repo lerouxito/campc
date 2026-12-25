@@ -55,10 +55,12 @@ customElements.define('tapo-player', TapoPlayer);
 const state = {
   cameras: [],
   go2rtcWsBase: 'ws://127.0.0.1:1984/api/ws',
+  go2rtcHttpBase: 'http://127.0.0.1:1984',
   hasGlobalCloudPassword: false,
   layout: localStorage.getItem('tapo_layout') || 'grid-2',
   players: new Map(),
   watchdogs: new Map(),
+  recordings: new Map(),
   activePip: null,
   draggedSlot: null,
 };
@@ -459,6 +461,14 @@ function createCameraCard(cam) {
   snapBtn.addEventListener('click', () => takeSnapshot(cam, player.video));
   controls.appendChild(snapBtn);
 
+  const recBtn = document.createElement('button');
+  recBtn.type = 'button';
+  recBtn.className = 'ctrl-btn';
+  recBtn.textContent = '⏺️ Grabar';
+  recBtn.title = 'Grabar video en vivo a archivo MP4';
+  recBtn.addEventListener('click', () => toggleRecording(cam, recBtn));
+  controls.appendChild(recBtn);
+
   const reconnectPlayer = () => {
     badge.textContent = 'Reconectando...';
     badge.classList.remove('live', 'error');
@@ -618,6 +628,78 @@ async function togglePictureInPicture(cam, card, slot, player) {
   }
 }
 
+function formatElapsed(seconds) {
+  const m = String(Math.floor(seconds / 60)).padStart(2, '0');
+  const s = String(seconds % 60).padStart(2, '0');
+  return `${m}:${s}`;
+}
+
+async function toggleRecording(cam, btn) {
+  const active = state.recordings.get(cam.id);
+  if (active) {
+    active.stoppedByUser = true;
+    active.controller.abort();
+    return;
+  }
+
+  const controller = new AbortController();
+  const chunks = [];
+  let totalBytes = 0;
+  const startedAt = Date.now();
+  const rec = { controller, timer: 0, stoppedByUser: false };
+  state.recordings.set(cam.id, rec);
+
+  btn.classList.add('talk-active');
+  btn.textContent = '⏹️ 00:00';
+  rec.timer = setInterval(() => {
+    const secs = Math.floor((Date.now() - startedAt) / 1000);
+    btn.textContent = `⏹️ ${formatElapsed(secs)}`;
+  }, 1000);
+
+  showToast(`Grabando "${cam.name}"... Pulsa de nuevo para guardar el video MP4.`);
+
+  const url = `${state.go2rtcHttpBase}/api/stream.mp4?src=${encodeURIComponent(cam.id)}`;
+  try {
+    const resp = await fetch(url, { signal: controller.signal });
+    if (!resp.ok || !resp.body) {
+      throw new Error(`HTTP ${resp.status}`);
+    }
+    const reader = resp.body.getReader();
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (value && value.byteLength) {
+        chunks.push(value);
+        totalBytes += value.byteLength;
+      }
+    }
+  } catch (err) {
+    if (err.name !== 'AbortError' && !rec.stoppedByUser) {
+      showToast(`Error al grabar ${cam.name}: ${err.message}`);
+    }
+  } finally {
+    clearInterval(rec.timer);
+    state.recordings.delete(cam.id);
+    btn.classList.remove('talk-active');
+    btn.textContent = '⏺️ Grabar';
+
+    if (totalBytes > 0) {
+      const blob = new Blob(chunks, { type: 'video/mp4' });
+      const dlUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      a.href = dlUrl;
+      a.download = `${cam.id}_${stamp}.mp4`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(dlUrl), 10000);
+      const mb = (totalBytes / (1024 * 1024)).toFixed(1);
+      showToast(`Video guardado: ${cam.name} (${mb} MB).`);
+    } else if (rec.stoppedByUser) {
+      showToast(`No se recibieron datos de video de ${cam.name}.`);
+    }
+  }
+}
+
 function takeSnapshot(cam, video) {
   if (!video || !video.videoWidth) {
     showToast('Espera a que cargue el video antes de tomar la foto.');
@@ -664,6 +746,13 @@ async function sendPtzStop(camId) {
 }
 
 function cleanupCameraResources(camId) {
+  const rec = state.recordings.get(camId);
+  if (rec) {
+    rec.stoppedByUser = true;
+    rec.controller.abort();
+    clearInterval(rec.timer);
+    state.recordings.delete(camId);
+  }
   const timerId = state.watchdogs.get(camId);
   if (timerId !== undefined) {
     clearInterval(timerId);
@@ -774,6 +863,7 @@ async function refreshStatus() {
   try {
     const status = await apiFetch('/api/status');
     state.go2rtcWsBase = status.go2rtc_ws_base || state.go2rtcWsBase;
+    state.go2rtcHttpBase = status.go2rtc_http_base || state.go2rtcHttpBase;
     state.hasGlobalCloudPassword = Boolean(status.has_global_cloud_password);
     const textEl = els.engineStatus.querySelector('.status-text');
     if (status.go2rtc_running) {
