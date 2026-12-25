@@ -2,6 +2,7 @@
 cameras.json
 cameras.json.tmp
 go2rtc.yaml
+app_profile/
 
 # Python cache
 __pycache__/

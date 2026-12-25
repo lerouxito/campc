@@ -1,8 +1,9 @@
 """Windowless launcher for Tapo Visor PC using the official signed pythonw.exe.
 
-Launches the local server and opens the app in Edge/Chrome app mode, then applies
-the custom surveillance-camera icon (web/app.ico) directly to the app window and
-its Windows taskbar button via Win32 APIs (no external dependencies).
+Launches the local server and opens the app in Edge/Chrome app mode, applies
+the custom CCTV surveillance-camera icon (web/app.ico) directly to the window
+and Windows taskbar via Win32 APIs, and turns minimizing the window into a
+compact always-on-top Picture-in-Picture window in the bottom-right corner.
 """
 
 from __future__ import annotations
@@ -23,6 +24,11 @@ HOST = "127.0.0.1"
 PORT = 8090
 URL = f"http://{HOST}:{PORT}"
 WINDOW_TITLE_MARKER = "Tapo Visor PC"
+
+MINI_WIDTH = 460
+MINI_HEIGHT = 290
+MINI_MARGIN = 16
+MUTEX_NAME = "Local\\TapoVisorPC_WindowWatcher"
 
 
 def is_port_open(host: str, port: int) -> bool:
@@ -67,7 +73,6 @@ def _find_tapo_windows() -> list[int]:
         buf = ctypes.create_unicode_buffer(length + 1)
         user32.GetWindowTextW(hwnd, buf, length + 1)
         if WINDOW_TITLE_MARKER in buf.value:
-            # Make sure it's a browser app window (Chrome_WidgetWin_1), not a folder/editor
             cls_buf = ctypes.create_unicode_buffer(64)
             user32.GetClassNameW(hwnd, cls_buf, 64)
             if cls_buf.value.startswith("Chrome_WidgetWin"):
@@ -106,7 +111,7 @@ def _set_taskbar_props(hwnd: int, ico_path: Path) -> None:
             0x886D8EEB, 0x8CF2, 0x4446,
             (ctypes.c_ubyte * 8)(0x8D, 0x02, 0xCD, 0xBA, 0x1D, 0xBD, 0xCF, 0x99),
         )
-        # {9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}
+
         def pkey(pid: int) -> PROPERTYKEY:
             return PROPERTYKEY(
                 GUID(
@@ -135,7 +140,6 @@ def _set_taskbar_props(hwnd: int, ico_path: Path) -> None:
             ctypes.cast(ps_ptr, ctypes.POINTER(ctypes.c_void_p))[0],
             ctypes.POINTER(ctypes.c_void_p),
         )
-        # IPropertyStore: 0=QI, 1=AddRef, 2=Release, 3=GetCount, 4=GetAt, 5=GetValue, 6=SetValue, 7=Commit
         SetValue = ctypes.WINFUNCTYPE(
             ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(PROPERTYKEY), ctypes.POINTER(PROPVARIANT)
         )(vtable[6])
@@ -163,58 +167,165 @@ def _set_taskbar_props(hwnd: int, ico_path: Path) -> None:
         pass
 
 
-def apply_custom_icon(ico_path: Path, wait_seconds: float = 15.0) -> None:
-    if sys.platform != "win32" or not ico_path.is_file():
+def _get_work_area() -> tuple[int, int, int, int]:
+    user32 = ctypes.windll.user32
+    rect = wintypes.RECT()
+    SPI_GETWORKAREA = 0x0030
+    if user32.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(rect), 0):
+        return rect.left, rect.top, rect.right, rect.bottom
+    return 0, 0, user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
+
+
+def _apply_icon_handles(hwnd: int, ico_path: Path, hbig: int, hsm: int) -> None:
+    user32 = ctypes.windll.user32
+    WM_SETICON = 0x0080
+    ICON_SMALL = 0
+    ICON_BIG = 1
+    GCLP_HICON = -14
+    GCLP_HICONSM = -34
+    _set_taskbar_props(hwnd, ico_path)
+    if hbig:
+        user32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, hbig)
+        user32.SetClassLongPtrW(hwnd, GCLP_HICON, hbig)
+    if hsm:
+        user32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, hsm)
+        user32.SetClassLongPtrW(hwnd, GCLP_HICONSM, hsm)
+
+
+def _acquire_watcher_mutex() -> int | None:
+    kernel32 = ctypes.windll.kernel32
+    kernel32.CreateMutexW.restype = wintypes.HANDLE
+    kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+    handle = kernel32.CreateMutexW(None, True, MUTEX_NAME)
+    ERROR_ALREADY_EXISTS = 183
+    if not handle or kernel32.GetLastError() == ERROR_ALREADY_EXISTS:
+        return None
+    return handle
+
+
+def watch_window(ico_path: Path, wait_seconds: float = 15.0) -> None:
+    """Apply the custom CCTV icon and turn minimizing into a compact topmost PiP window."""
+    if sys.platform != "win32":
         return
+
+    user32 = ctypes.windll.user32
+    IMAGE_ICON = 1
+    LR_LOADFROMFILE = 0x0010
+    SW_RESTORE = 9
+    SW_MAXIMIZE = 3
+    HWND_TOPMOST = -1
+    HWND_NOTOPMOST = -2
+    SWP_SHOWWINDOW = 0x0040
+    SWP_NOACTIVATE = 0x0010
+
+    user32.LoadImageW.restype = wintypes.HANDLE
+    user32.LoadImageW.argtypes = [
+        wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT,
+        ctypes.c_int, ctypes.c_int, wintypes.UINT,
+    ]
+    user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.SetClassLongPtrW.restype = ctypes.c_void_p
+    user32.SetClassLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_void_p]
+    user32.SetWindowPos.argtypes = [
+        wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+        ctypes.c_int, ctypes.c_int, wintypes.UINT,
+    ]
+
+    hbig = user32.LoadImageW(None, str(ico_path), IMAGE_ICON, 256, 256, LR_LOADFROMFILE) if ico_path.is_file() else 0
+    hsm = user32.LoadImageW(None, str(ico_path), IMAGE_ICON, 32, 32, LR_LOADFROMFILE) if ico_path.is_file() else 0
+
+    deadline = time.time() + wait_seconds
+    hwnds: list[int] = []
+    while time.time() < deadline:
+        hwnds = _find_tapo_windows()
+        if hwnds:
+            break
+        time.sleep(0.25)
+
+    if not hwnds:
+        return
+
+    hwnd = hwnds[0]
+    _apply_icon_handles(hwnd, ico_path, hbig, hsm)
+
+    # Ensure only one background watcher manages this window
+    mutex = _acquire_watcher_mutex()
+    if mutex is None:
+        return
+
+    # Re-apply icon after page load completes in case Chromium refreshes it
+    for delay in (1.5, 3.0):
+        time.sleep(delay)
+        if not user32.IsWindow(hwnd):
+            return
+        _apply_icon_handles(hwnd, ico_path, hbig, hsm)
+
+    mini_mode = False
+    allow_real_minimize = False
+    saved_rect = (100, 80, 1280, 800)
+    was_maximized = False
+    last_rect = wintypes.RECT()
+
     try:
-        user32 = ctypes.windll.user32
-        IMAGE_ICON = 1
-        LR_LOADFROMFILE = 0x0010
-        WM_SETICON = 0x0080
-        ICON_SMALL = 0
-        ICON_BIG = 1
-        GCLP_HICON = -14
-        GCLP_HICONSM = -34
+        while user32.IsWindow(hwnd):
+            time.sleep(0.2)
 
-        user32.LoadImageW.restype = wintypes.HANDLE
-        user32.LoadImageW.argtypes = [
-            wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT,
-            ctypes.c_int, ctypes.c_int, wintypes.UINT,
-        ]
-        user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-        user32.SetClassLongPtrW.restype = ctypes.c_void_p
-        user32.SetClassLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_void_p]
+            if user32.IsIconic(hwnd):
+                if not mini_mode:
+                    if allow_real_minimize:
+                        continue
+                    # First minimize: convert into compact always-on-top mini PiP window!
+                    user32.ShowWindow(hwnd, SW_RESTORE)
+                    _left, _top, right, bottom = _get_work_area()
+                    x = max(0, right - MINI_WIDTH - MINI_MARGIN)
+                    y = max(0, bottom - MINI_HEIGHT - MINI_MARGIN)
+                    user32.SetWindowPos(
+                        hwnd, HWND_TOPMOST, x, y, MINI_WIDTH, MINI_HEIGHT,
+                        SWP_SHOWWINDOW | SWP_NOACTIVATE,
+                    )
+                    _apply_icon_handles(hwnd, ico_path, hbig, hsm)
+                    mini_mode = True
+                else:
+                    # Second minimize while already in mini-PiP: let it stay truly minimized
+                    user32.SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, 0x0001 | 0x0002 | SWP_NOACTIVATE)
+                    mini_mode = False
+                    allow_real_minimize = True
+                continue
 
-        hbig = user32.LoadImageW(None, str(ico_path), IMAGE_ICON, 256, 256, LR_LOADFROMFILE)
-        hsm = user32.LoadImageW(None, str(ico_path), IMAGE_ICON, 32, 32, LR_LOADFROMFILE)
-        if not hbig and not hsm:
-            return
+            # Window is visible (not iconic)
+            if allow_real_minimize:
+                allow_real_minimize = False
 
-        deadline = time.time() + wait_seconds
-        hwnds: list[int] = []
-        while time.time() < deadline:
-            hwnds = _find_tapo_windows()
-            if hwnds:
-                break
-            time.sleep(0.25)
+            cur = wintypes.RECT()
+            if not user32.GetWindowRect(hwnd, ctypes.byref(cur)):
+                continue
+            cw = cur.right - cur.left
+            ch = cur.bottom - cur.top
 
-        if not hwnds:
-            return
-
-        # Apply immediately and re-apply after page load in case Chromium refreshes the icon
-        for delay in (0.0, 1.5, 3.0):
-            if delay:
-                time.sleep(delay)
-            for hwnd in _find_tapo_windows():
-                _set_taskbar_props(hwnd, ico_path)
-                if hbig:
-                    user32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, hbig)
-                    user32.SetClassLongPtrW(hwnd, GCLP_HICON, hbig)
-                if hsm:
-                    user32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, hsm)
-                    user32.SetClassLongPtrW(hwnd, GCLP_HICONSM, hsm)
+            if mini_mode:
+                # If the user maximizes or drags it larger, exit mini-PiP and unpin from topmost
+                if user32.IsZoomed(hwnd) or cw > 620 or ch > 440:
+                    mini_mode = False
+                    if user32.IsZoomed(hwnd):
+                        user32.SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, 0x0001 | 0x0002 | SWP_SHOWWINDOW)
+                    else:
+                        sx, sy, sw, sh = saved_rect
+                        if was_maximized:
+                            user32.SetWindowPos(hwnd, HWND_NOTOPMOST, sx, sy, sw, sh, SWP_SHOWWINDOW)
+                            user32.ShowWindow(hwnd, SW_MAXIMIZE)
+                        else:
+                            user32.SetWindowPos(hwnd, HWND_NOTOPMOST, cur.left, cur.top, cw, ch, SWP_SHOWWINDOW)
+                    _apply_icon_handles(hwnd, ico_path, hbig, hsm)
+            else:
+                was_maximized = bool(user32.IsZoomed(hwnd))
+                if not was_maximized and cw > 520 and ch > 360:
+                    saved_rect = (cur.left, cur.top, cw, ch)
+                last_rect = cur
     except Exception:
         pass
+    finally:
+        if mutex:
+            ctypes.windll.kernel32.CloseHandle(mutex)
 
 
 def main() -> None:
@@ -234,8 +345,20 @@ def main() -> None:
 
     browser = find_app_browser()
     if browser:
-        subprocess.Popen([browser, f"--app={URL}"], cwd=str(BASE_DIR))
-        apply_custom_icon(ICON_PATH, wait_seconds=15.0)
+        profile_dir = BASE_DIR / "app_profile"
+        profile_dir.mkdir(parents=True, exist_ok=True)
+        subprocess.Popen(
+            [
+                browser,
+                f"--app={URL}",
+                f"--user-data-dir={profile_dir}",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--disable-features=msEdgeWelcomePage",
+            ],
+            cwd=str(BASE_DIR),
+        )
+        watch_window(ICON_PATH, wait_seconds=15.0)
     else:
         webbrowser.open(URL)
 

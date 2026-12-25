@@ -1,7 +1,7 @@
 ; Tapo Visor PC - Instalador Público para GitHub Releases (Inno Setup 6)
 ; NO incluye cameras.json ni go2rtc.yaml (cero credenciales ni datos personales).
 #define AppName "Tapo Visor PC"
-#define AppVersion "1.2.1"
+#define AppVersion "1.2.2"
 #define AppPublisher "Tapo Visor PC"
 #define RepoRoot "C:\Users\Geovani Nieto\.gemini\antigravity\scratch\tapo-visor-pc"
 #define RuntimeRoot "C:\Users\Geovani Nieto\AppData\Local\TapoVisorPC"

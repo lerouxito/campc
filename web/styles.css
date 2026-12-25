@@ -804,3 +804,43 @@ body.pip-window-body .video-stage {
   aspect-ratio: auto;
   cursor: zoom-in;
 }
+
+/* Auto mini-PiP layout when window is shrunk via minimize */
+@media (max-width: 560px) {
+  .topbar {
+    display: none;
+  }
+
+  .workspace {
+    padding: 4px;
+  }
+
+  .camera-grid,
+  .camera-grid.grid-1,
+  .camera-grid.grid-2,
+  .camera-grid.grid-3,
+  .camera-grid.grid-4,
+  .camera-grid.grid-5 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+  }
+
+  .cam-card {
+    border-radius: 6px;
+  }
+
+  .cam-header {
+    padding: 3px 6px;
+  }
+
+  .cam-name {
+    font-size: 0.68rem;
+  }
+
+  .cam-ip,
+  .drag-handle,
+  .cam-header-right,
+  .cam-controls {
+    display: none;
+  }
+}
