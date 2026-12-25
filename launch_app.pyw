@@ -1,7 +1,14 @@
-"""Windowless launcher for Tapo Visor PC using the official signed pythonw.exe."""
+"""Windowless launcher for Tapo Visor PC using the official signed pythonw.exe.
+
+Launches the local server and opens the app in Edge/Chrome app mode, then applies
+the custom surveillance-camera icon (web/app.ico) directly to the app window and
+its Windows taskbar button via Win32 APIs (no external dependencies).
+"""
 
 from __future__ import annotations
 
+import ctypes
+from ctypes import wintypes
 import os
 from pathlib import Path
 import socket
@@ -11,9 +18,11 @@ import time
 import webbrowser
 
 BASE_DIR = Path(__file__).resolve().parent
+ICON_PATH = BASE_DIR / "web" / "app.ico"
 HOST = "127.0.0.1"
 PORT = 8090
 URL = f"http://{HOST}:{PORT}"
+WINDOW_TITLE_MARKER = "Tapo Visor PC"
 
 
 def is_port_open(host: str, port: int) -> bool:
@@ -44,6 +53,170 @@ def find_app_browser() -> str | None:
     return None
 
 
+def _find_tapo_windows() -> list[int]:
+    user32 = ctypes.windll.user32
+    found: list[int] = []
+    EnumWindowsProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def callback(hwnd: int, _lparam: int) -> bool:
+        if not user32.IsWindowVisible(hwnd):
+            return True
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length <= 0:
+            return True
+        buf = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, buf, length + 1)
+        if WINDOW_TITLE_MARKER in buf.value:
+            # Make sure it's a browser app window (Chrome_WidgetWin_1), not a folder/editor
+            cls_buf = ctypes.create_unicode_buffer(64)
+            user32.GetClassNameW(hwnd, cls_buf, 64)
+            if cls_buf.value.startswith("Chrome_WidgetWin"):
+                found.append(hwnd)
+        return True
+
+    user32.EnumWindows(EnumWindowsProc(callback), 0)
+    return found
+
+
+def _set_taskbar_props(hwnd: int, ico_path: Path) -> None:
+    """Set AppUserModelID and RelaunchIconResource on the HWND for Windows taskbar."""
+    try:
+        class GUID(ctypes.Structure):
+            _fields_ = [
+                ("Data1", wintypes.DWORD),
+                ("Data2", wintypes.WORD),
+                ("Data3", wintypes.WORD),
+                ("Data4", ctypes.c_ubyte * 8),
+            ]
+
+        class PROPERTYKEY(ctypes.Structure):
+            _fields_ = [("fmtid", GUID), ("pid", wintypes.DWORD)]
+
+        class PROPVARIANT(ctypes.Structure):
+            _fields_ = [
+                ("vt", wintypes.USHORT),
+                ("wReserved1", wintypes.USHORT),
+                ("wReserved2", wintypes.USHORT),
+                ("wReserved3", wintypes.USHORT),
+                ("pwszVal", wintypes.LPWSTR),
+                ("pad", ctypes.c_void_p),
+            ]
+
+        iid_ps = GUID(
+            0x886D8EEB, 0x8CF2, 0x4446,
+            (ctypes.c_ubyte * 8)(0x8D, 0x02, 0xCD, 0xBA, 0x1D, 0xBD, 0xCF, 0x99),
+        )
+        # {9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}
+        def pkey(pid: int) -> PROPERTYKEY:
+            return PROPERTYKEY(
+                GUID(
+                    0x9F4C2855, 0x9F79, 0x4B39,
+                    (ctypes.c_ubyte * 8)(0xA8, 0xD0, 0xE1, 0xD4, 0x2D, 0xE1, 0xD5, 0xF3),
+                ),
+                pid,
+            )
+
+        shell32 = ctypes.windll.shell32
+        ole32 = ctypes.windll.ole32
+        shell32.SHGetPropertyStoreForWindow.argtypes = [
+            wintypes.HWND,
+            ctypes.POINTER(GUID),
+            ctypes.POINTER(ctypes.c_void_p),
+        ]
+        shell32.SHGetPropertyStoreForWindow.restype = ctypes.c_long
+
+        ole32.CoInitialize(None)
+        ps_ptr = ctypes.c_void_p()
+        hr = shell32.SHGetPropertyStoreForWindow(hwnd, ctypes.byref(iid_ps), ctypes.byref(ps_ptr))
+        if hr != 0 or not ps_ptr.value:
+            return
+
+        vtable = ctypes.cast(
+            ctypes.cast(ps_ptr, ctypes.POINTER(ctypes.c_void_p))[0],
+            ctypes.POINTER(ctypes.c_void_p),
+        )
+        # IPropertyStore: 0=QI, 1=AddRef, 2=Release, 3=GetCount, 4=GetAt, 5=GetValue, 6=SetValue, 7=Commit
+        SetValue = ctypes.WINFUNCTYPE(
+            ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(PROPERTYKEY), ctypes.POINTER(PROPVARIANT)
+        )(vtable[6])
+        Commit = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p)(vtable[7])
+        Release = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vtable[2])
+
+        VT_LPWSTR = 31
+        icon_res = f"{ico_path},0"
+        relaunch_cmd = f'"{sys.executable}" "{BASE_DIR / "launch_app.pyw"}"'
+        entries = [
+            (5, "TapoVisorPC.App"),            # AppUserModel.ID
+            (2, relaunch_cmd),                 # AppUserModel.RelaunchCommand
+            (3, icon_res),                     # AppUserModel.RelaunchIconResource
+            (4, "Tapo Visor PC"),              # AppUserModel.RelaunchDisplayNameResource
+        ]
+        for pid, value in entries:
+            pk = pkey(pid)
+            pv = PROPVARIANT()
+            pv.vt = VT_LPWSTR
+            pv.pwszVal = value
+            SetValue(ps_ptr, ctypes.byref(pk), ctypes.byref(pv))
+        Commit(ps_ptr)
+        Release(ps_ptr)
+    except Exception:
+        pass
+
+
+def apply_custom_icon(ico_path: Path, wait_seconds: float = 15.0) -> None:
+    if sys.platform != "win32" or not ico_path.is_file():
+        return
+    try:
+        user32 = ctypes.windll.user32
+        IMAGE_ICON = 1
+        LR_LOADFROMFILE = 0x0010
+        WM_SETICON = 0x0080
+        ICON_SMALL = 0
+        ICON_BIG = 1
+        GCLP_HICON = -14
+        GCLP_HICONSM = -34
+
+        user32.LoadImageW.restype = wintypes.HANDLE
+        user32.LoadImageW.argtypes = [
+            wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT,
+            ctypes.c_int, ctypes.c_int, wintypes.UINT,
+        ]
+        user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        user32.SetClassLongPtrW.restype = ctypes.c_void_p
+        user32.SetClassLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_void_p]
+
+        hbig = user32.LoadImageW(None, str(ico_path), IMAGE_ICON, 256, 256, LR_LOADFROMFILE)
+        hsm = user32.LoadImageW(None, str(ico_path), IMAGE_ICON, 32, 32, LR_LOADFROMFILE)
+        if not hbig and not hsm:
+            return
+
+        deadline = time.time() + wait_seconds
+        hwnds: list[int] = []
+        while time.time() < deadline:
+            hwnds = _find_tapo_windows()
+            if hwnds:
+                break
+            time.sleep(0.25)
+
+        if not hwnds:
+            return
+
+        # Apply immediately and re-apply after page load in case Chromium refreshes the icon
+        for delay in (0.0, 1.5, 3.0):
+            if delay:
+                time.sleep(delay)
+            for hwnd in _find_tapo_windows():
+                _set_taskbar_props(hwnd, ico_path)
+                if hbig:
+                    user32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, hbig)
+                    user32.SetClassLongPtrW(hwnd, GCLP_HICON, hbig)
+                if hsm:
+                    user32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, hsm)
+                    user32.SetClassLongPtrW(hwnd, GCLP_HICONSM, hsm)
+    except Exception:
+        pass
+
+
 def main() -> None:
     if not is_port_open(HOST, PORT):
         creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -62,6 +235,7 @@ def main() -> None:
     browser = find_app_browser()
     if browser:
         subprocess.Popen([browser, f"--app={URL}"], cwd=str(BASE_DIR))
+        apply_custom_icon(ICON_PATH, wait_seconds=15.0)
     else:
         webbrowser.open(URL)
 
