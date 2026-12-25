@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <title>Tapo Visor PC — Monitoreo y Micrófono</title>
+  <link rel="icon" type="image/x-icon" href="/app.ico?v=2">
+  <link rel="icon" type="image/png" sizes="256x256" href="/icon.png?v=2">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/styles.css?v=9">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo" aria-hidden="true"><img src="/icon.png?v=2" alt="" width="40" height="40" style="border-radius:10px;display:block;"></div>
+      <div>
+        <h1>Tapo Visor PC</h1>
+        <p class="subtitle">Control de cámaras, pantalla flotante y micrófono</p>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <span id="engineStatus" class="status-pill status-warn" aria-live="polite">
+        <span class="dot"></span>
+        <span class="status-text">Iniciando motor...</span>
+      </span>
+
+      <div class="layout-group" role="group" aria-label="Distribución de cámaras">
+        <button type="button" class="btn btn-ghost layout-btn active" data-layout="grid-2" title="Cuadrícula 2×2">2×2</button>
+        <button type="button" class="btn btn-ghost layout-btn" data-layout="grid-3" title="Cuadrícula 3×3">3×3</button>
+        <button type="button" class="btn btn-ghost layout-btn" data-layout="grid-4" title="Cuadrícula 4×4">4×4</button>
+        <button type="button" class="btn btn-ghost layout-btn" data-layout="grid-5" title="Cuadrícula 5×5">5×5</button>
+        <button type="button" class="btn btn-ghost layout-btn" data-layout="grid-1" title="Vista grande 1×1">1×1</button>
+      </div>
+
+      <button type="button" id="wallFullscreenBtn" class="btn btn-secondary" title="Ver todo el panel en pantalla completa">
+        ⛶ Pantalla Completa
+      </button>
+      <button type="button" id="scanBtn" class="btn btn-secondary" title="Buscar cámaras Tapo en la red local">
+        🔍 Buscar en Red
+      </button>
+      <button type="button" id="cloudKeyBtn" class="btn btn-secondary" title="Configurar clave de cuenta Tapo">
+        🔑 Clave Tapo
+      </button>
+      <button type="button" id="addCameraBtn" class="btn btn-primary">
+        + Agregar Cámara
+      </button>
+    </div>
+  </header>
+
+  <main id="mainWorkspace" class="workspace">
+    <section id="emptyState" class="empty-state" hidden>
+      <div class="empty-card">
+        <h2>Bienvenido a Tapo Visor PC</h2>
+        <p>
+          Agrega tus cámaras TP-Link Tapo para verlas desde la computadora en pantalla completa o
+          <strong>ventana flotante (Picture-in-Picture)</strong> y hablar por el micrófono.
+        </p>
+
+        <div class="setup-steps">
+          <div class="step-box">
+            <strong>1. Para usar el Micrófono (Hablar)</strong>
+            <span>Necesitas tu <em>contraseña de la app Tapo</em> (la misma con la que inicias sesión en el teléfono).</span>
+          </div>
+          <div class="step-box">
+            <strong>2. Para mover la cámara (PTZ) o respaldo RTSP</strong>
+            <span>En la app Tapo del celular ve a: <em>Ajustes de cámara → Ajustes avanzados → Cuenta de cámara</em> y crea un usuario y clave local.</span>
+          </div>
+        </div>
+
+        <div class="empty-actions">
+          <button type="button" id="emptyScanBtn" class="btn btn-secondary">🔍 Buscar cámaras en mi red</button>
+          <button type="button" id="emptyAddBtn" class="btn btn-primary">+ Agregar cámara manualmente</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="cameraGrid" class="camera-grid grid-2" aria-label="Cámaras en vivo"></section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <!-- Modal: Agregar / Editar Cámara -->
+  <dialog id="cameraDialog" closedby="any" aria-labelledby="cameraDialogTitle">
+    <form id="cameraForm" class="dialog-form" method="dialog">
+      <div class="dialog-header">
+        <h1 id="cameraDialogTitle">Agregar Cámara Tapo</h1>
+        <button type="button" id="closeCameraDialogBtn" class="btn-icon" aria-label="Cerrar">✕</button>
+      </div>
+
+      <input type="hidden" id="camId" name="id">
+
+      <div class="form-grid">
+        <label class="field">
+          <span>Nombre de la cámara *</span>
+          <input type="text" id="camName" required placeholder="Ej. Entrada Principal" autofocus>
+        </label>
+
+        <label class="field">
+          <span>Dirección IP en la red *</span>
+          <input type="text" id="camIp" required placeholder="Ej. 192.168.1.105">
+        </label>
+
+        <label class="field">
+          <span>Modo de conexión y audio</span>
+          <select id="camAuthMode">
+            <option value="sha256">Tapo con Micrófono — Firmware reciente (SHA256)</option>
+            <option value="md5">Tapo con Micrófono — Firmware anterior (MD5)</option>
+            <option value="plain">Tapo con Micrófono — Clave directa</option>
+            <option value="rtsp">Solo Video / Escucha (RTSP sin micrófono)</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span>Calidad de transmisión</span>
+          <select id="camQuality">
+            <option value="0">Alta definición (HD - Stream principal)</option>
+            <option value="1">Fluida / Ligera (Substream)</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span>Lente / Canal (cámaras dobles ej. C246D)</span>
+          <select id="camChannel">
+            <option value="0">Lente 1 — Fija / Gran angular (Fixed Lens — RTSP stream1/2)</option>
+            <option value="1">Lente 2 — Móvil / PT (PT Lens — RTSP stream6/7)</option>
+          </select>
+          <small style="color: var(--muted); font-weight: 400; font-size: 0.76rem;">
+            En C246D, para ver ambas lentes simultáneamente usa modo RTSP (activa <em>Cuenta de cámara</em> en la app Tapo para abrir el puerto 554). En modo <code>tapo://</code> (puerto 8800) ambas tarjetas muestran la misma lente activa.
+          </small>
+        </label>
+      </div>
+
+      <fieldset class="fieldset">
+        <legend>Credenciales para Micrófono (Cuenta App Tapo)</legend>
+        <label class="field">
+          <span>Contraseña de la App Tapo (opcional si ya configuraste la clave global)</span>
+          <input type="password" id="camCloudPw" autocomplete="new-password" placeholder="Dejar vacío para usar la clave global">
+        </label>
+      </fieldset>
+
+      <fieldset class="fieldset">
+        <legend>Cuenta local de Cámara (para mover PTZ y respaldo RTSP)</legend>
+        <div class="form-grid">
+          <label class="field">
+            <span>Usuario de Cuenta de Cámara</span>
+            <input type="text" id="camRtspUser" placeholder="Ej. camara1">
+          </label>
+          <label class="field">
+            <span>Contraseña de Cuenta de Cámara</span>
+            <input type="password" id="camRtspPw" autocomplete="new-password" placeholder="Contraseña local">
+          </label>
+        </div>
+      </fieldset>
+
+      <div class="checkbox-row">
+        <label class="check-label">
+          <input type="checkbox" id="camHasMic" checked>
+          <span>Tiene altavoz/micrófono (mostrar botón Hablar)</span>
+        </label>
+        <label class="check-label">
+          <input type="checkbox" id="camHasPtz" checked>
+          <span>Es cámara móvil PTZ (mostrar controles de giro)</span>
+        </label>
+      </div>
+
+      <label class="field">
+        <span>URL para Abrir Puerta (opcional — relé Shelly/Wi-Fi futuro)</span>
+        <input type="url" id="camDoorUrl" placeholder="Ej. http://192.168.1.50/relay/0?turn=on&timer=2">
+      </label>
+
+      <div class="dialog-footer">
+        <button type="button" id="deleteCameraBtn" class="btn btn-danger" hidden>Eliminar</button>
+        <button type="button" id="addLens2Btn" class="btn btn-secondary" hidden>+ Agregar Lente 2</button>
+        <div class="spacer"></div>
+        <button type="button" id="cancelCameraBtn" class="btn btn-secondary">Cancelar</button>
+        <button type="submit" id="saveCameraBtn" class="btn btn-primary">Guardar Cámara</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Modal: Clave Global Tapo -->
+  <dialog id="cloudKeyDialog" closedby="any" aria-labelledby="cloudKeyDialogTitle">
+    <form id="cloudKeyForm" class="dialog-form" method="dialog">
+      <div class="dialog-header">
+        <h1 id="cloudKeyDialogTitle">Contraseña Global de Cuenta Tapo</h1>
+        <button type="button" id="closeCloudKeyBtn" class="btn-icon" aria-label="Cerrar">✕</button>
+      </div>
+      <p class="dialog-desc">
+        Para habilitar el audio bidireccional (hablar desde el micrófono de la PC hacia la cámara),
+        <code>go2rtc</code> utiliza la contraseña de tu cuenta de la app Tapo y la guarda localmente
+        en esta computadora (en formato hash SHA256/MD5 dentro de <code>go2rtc.yaml</code>).
+      </p>
+      <label class="field">
+        <span>Contraseña de tu cuenta TP-Link / Tapo</span>
+        <input type="password" id="globalCloudPwInput" autocomplete="new-password" placeholder="Ingresa la contraseña de la app Tapo" autofocus>
+      </label>
+      <div class="dialog-footer">
+        <div class="spacer"></div>
+        <button type="button" id="cancelCloudKeyBtn" class="btn btn-secondary">Cancelar</button>
+        <button type="submit" class="btn btn-primary">Guardar Clave</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Modal: Escáner de Red -->
+  <dialog id="discoverDialog" closedby="any" aria-labelledby="discoverDialogTitle">
+    <div class="dialog-form">
+      <div class="dialog-header">
+        <h1 id="discoverDialogTitle">Cámaras detectadas en la red local</h1>
+        <button type="button" id="closeDiscoverBtn" class="btn-icon" aria-label="Cerrar">✕</button>
+      </div>
+      <p id="discoverSummary" class="dialog-desc">Escaneando puertos ONVIF (2020) y RTSP (554)...</p>
+      <div id="discoverList" class="discover-list"></div>
+      <div class="dialog-footer">
+        <button type="button" id="rescanBtn" class="btn btn-secondary">Volver a escanear</button>
+        <div class="spacer"></div>
+        <button type="button" id="doneDiscoverBtn" class="btn btn-primary">Cerrar</button>
+      </div>
+    </div>
+  </dialog>
+
+  <script type="module" src="/app.js?v=9"></script></script></script>
+</body>
+</html>

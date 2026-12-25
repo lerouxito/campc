@@ -1,0 +1,47 @@
+{
+  "tapo_cloud_password": "",
+  "cameras": [
+    {
+      "id": "entrada_principal",
+      "name": "Entrada Principal",
+      "ip": "192.168.1.100",
+      "auth_mode": "sha256",
+      "cloud_password": "",
+      "rtsp_user": "",
+      "rtsp_password": "",
+      "stream_quality": "0",
+      "channel": "0",
+      "has_mic": true,
+      "has_ptz": true,
+      "door_webhook_url": ""
+    },
+    {
+      "id": "c246d_fija",
+      "name": "C246D Fija",
+      "ip": "192.168.1.101",
+      "auth_mode": "rtsp",
+      "cloud_password": "",
+      "rtsp_user": "tu_usuario_camara",
+      "rtsp_password": "tu_clave_camara",
+      "stream_quality": "0",
+      "channel": "0",
+      "has_mic": false,
+      "has_ptz": false,
+      "door_webhook_url": ""
+    },
+    {
+      "id": "c246d_pt",
+      "name": "C246D PT (Lente 2)",
+      "ip": "192.168.1.101",
+      "auth_mode": "rtsp",
+      "cloud_password": "",
+      "rtsp_user": "tu_usuario_camara",
+      "rtsp_password": "tu_clave_camara",
+      "stream_quality": "0",
+      "channel": "1",
+      "has_mic": false,
+      "has_ptz": true,
+      "door_webhook_url": ""
+    }
+  ]
+}

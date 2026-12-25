@@ -1,0 +1,24 @@
+# Local configuration & secrets (NEVER commit!)
+cameras.json
+cameras.json.tmp
+go2rtc.yaml
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Downloaded/bundled binaries & build artifacts
+bin/
+python/
+installer/dist/
+dist/
+build/
+*.exe
+*.zip
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
