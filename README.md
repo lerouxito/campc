@@ -5,6 +5,22 @@
 <h1 align="center">CamPC</h1>
 
 <p align="center">
+  <a href="https://github.com/lerouxito/campc/releases/latest">
+    <img src="https://img.shields.io/github/v/release/lerouxito/campc?label=Versi%C3%B3n&color=0284c7" alt="Última versión">
+  </a>
+  <a href="https://github.com/lerouxito/campc/releases">
+    <img src="https://img.shields.io/github/downloads/lerouxito/campc/total?label=Descargas&color=16a34a" alt="Descargas totales">
+  </a>
+  <a href="https://github.com/lerouxito/campc/stargazers">
+    <img src="https://img.shields.io/github/stars/lerouxito/campc?label=Estrellas&color=f59e0b" alt="Estrellas">
+  </a>
+  <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20(64--bit)-0369a1" alt="Windows 10/11">
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/Licencia-Uso%20gratuito%20(DR%20reservados)-334155" alt="Licencia">
+  </a>
+</p>
+
+<p align="center">
   Visor y grabador local para cámaras IP en Windows — <strong>Tapo, TP-Link VIGI, Hikvision, Dahua, Reolink, Imou y cualquier cámara ONVIF / RTSP</strong>.
 </p>
 
@@ -68,6 +84,10 @@ Download **`CamPC_Public_Setup.exe`** from **[Releases](../../releases/latest)**
 
 ## Créditos y licencia
 
-- Código de **CamPC** bajo licencia **MIT** — ver [LICENSE](LICENSE).
-- Usa **[go2rtc](https://github.com/AlexxIT/go2rtc)** (MIT) y **Python Embeddable** (PSF).
+- **CamPC** © 2026 **Geovani Nieto (`lerouxito`)** — **Todos los derechos reservados (uso gratuito)**.
+  - Puedes descargarlo y usarlo **gratis** en tus equipos personales o internos.
+  - Para **modificar, redistribuir o crear versiones derivadas**, necesitas permiso previo por escrito del autor (abre un [Issue](https://github.com/lerouxito/campc/issues)).
+  - Ver detalles completos en [LICENSE](LICENSE).
+- Usa componentes de terceros bajo sus propias licencias: **[go2rtc](https://github.com/AlexxIT/go2rtc)** (MIT), `VideoRTC` (MIT) y **Python Embeddable** (PSF).
+- Si **CamPC** te resultó útil, deja una ⭐ en GitHub o abre un Issue contándonos qué modelo de cámara probaste.
 - Proyecto independiente, **no afiliado** con TP-Link, Tapo, Hikvision, Dahua, Reolink ni otros fabricantes.
