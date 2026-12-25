@@ -141,6 +141,15 @@ function setupDialogFallbacks() {
   }
 }
 
+function updateGridMetrics() {
+  const count = Math.max(1, state.cameras.length);
+  const cols = Number(String(state.layout).replace('grid-', '')) || 2;
+  const rows = Math.max(1, Math.ceil(count / cols));
+  els.cameraGrid.style.setProperty('--cam-count', String(count));
+  els.cameraGrid.style.setProperty('--grid-cols', String(cols));
+  els.cameraGrid.style.setProperty('--grid-rows', String(rows));
+}
+
 function applyLayout(layout) {
   state.layout = layout;
   localStorage.setItem('tapo_layout', layout);
@@ -149,6 +158,7 @@ function applyLayout(layout) {
   for (const btn of document.querySelectorAll('.layout-btn')) {
     btn.classList.toggle('active', btn.dataset.layout === layout);
   }
+  updateGridMetrics();
 }
 
 function buildStreamUrl(camId) {
@@ -679,6 +689,7 @@ function removeCameraCard(camId) {
     els.emptyState.hidden = false;
     els.cameraGrid.hidden = true;
   }
+  updateGridMetrics();
 }
 
 function upsertCameraCard(cam) {
@@ -694,6 +705,7 @@ function upsertCameraCard(cam) {
     els.cameraGrid.hidden = false;
     els.cameraGrid.appendChild(createCameraCard(cam));
   }
+  updateGridMetrics();
 }
 
 function renderCameras() {
@@ -719,6 +731,7 @@ function renderCameras() {
   for (const cam of state.cameras) {
     els.cameraGrid.appendChild(createCameraCard(cam));
   }
+  updateGridMetrics();
 }
 
 function openCameraModal(cam = null, prefillIp = '') {

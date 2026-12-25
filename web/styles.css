@@ -83,10 +83,13 @@
 html,
 body {
   margin: 0;
-  min-height: 100%;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
   font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
   background: var(--bg);
   color: var(--text);
+  overflow: hidden;
 }
 
 .topbar {
@@ -244,24 +247,42 @@ body {
 }
 
 .workspace {
-  padding: 18px 20px 28px;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 10px 14px 12px;
+  overflow: hidden;
 }
 
 .workspace:fullscreen {
   background: #050811;
-  padding: 12px;
-  overflow: auto;
+  padding: 10px;
+  overflow: hidden;
 }
 
 .camera-grid {
+  flex: 1;
+  min-height: 0;
   display: grid;
-  gap: 16px;
+  gap: 10px;
+  grid-template-rows: repeat(var(--grid-rows, 2), minmax(0, 1fr));
+}
+
+.cam-slot {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
 }
 
 .camera-grid.grid-1 {
   grid-template-columns: 1fr;
-  max-width: 1180px;
-  margin-inline: auto;
+  grid-template-rows: minmax(0, 1fr);
+  overflow-y: auto;
+}
+
+.camera-grid.grid-1 .cam-slot {
+  min-height: calc(100% - 2px);
 }
 
 .camera-grid.grid-2 {
@@ -273,6 +294,25 @@ body {
 }
 
 @media (max-width: 780px) {
+  html,
+  body {
+    height: auto;
+    min-height: 100dvh;
+    overflow: auto;
+  }
+
+  .workspace {
+    overflow: visible;
+  }
+
+  .camera-grid {
+    grid-template-rows: auto;
+  }
+
+  .video-stage {
+    aspect-ratio: 16 / 9;
+  }
+
   .camera-grid.grid-2,
   .camera-grid.grid-3 {
     grid-template-columns: 1fr;
@@ -360,11 +400,15 @@ body {
 }
 
 .cam-card {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
   display: flex;
   flex-direction: column;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: 12px;
   overflow: hidden;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
 }
@@ -457,8 +501,9 @@ body {
 
 .video-stage {
   position: relative;
+  flex: 1;
+  min-height: 0;
   width: 100%;
-  aspect-ratio: 16 / 9;
   background: #05070d;
   overflow: hidden;
 }
@@ -546,23 +591,24 @@ body {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
+  gap: 6px;
+  padding: 6px 10px;
   border-top: 1px solid var(--border);
   background: var(--surface);
+  flex-shrink: 0;
 }
 
 .ctrl-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 7px 10px;
-  border-radius: 8px;
+  gap: 4px;
+  padding: 5px 8px;
+  border-radius: 7px;
   border: 1px solid var(--border);
   background: var(--surface-alt);
   color: var(--text);
   font: inherit;
-  font-size: 0.8rem;
+  font-size: 0.76rem;
   font-weight: 600;
   cursor: pointer;
 }
