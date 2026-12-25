@@ -1,7 +1,7 @@
-"""Windowless launcher for Tapo Visor PC using the official signed pythonw.exe.
+"""Windowless launcher for CamPC using the official signed pythonw.exe.
 
 Launches the local server and opens the app in Edge/Chrome app mode, applies
-the custom CCTV surveillance-camera icon (web/app.ico) directly to the window
+the custom CamPC surveillance-eye icon (web/app.ico) directly to the window
 and Windows taskbar via Win32 APIs, and turns minimizing the window into a
 compact always-on-top Picture-in-Picture window in the bottom-right corner.
 """
@@ -23,7 +23,7 @@ ICON_PATH = BASE_DIR / "web" / "app.ico"
 HOST = "127.0.0.1"
 PORT = 8090
 URL = f"http://{HOST}:{PORT}"
-WINDOW_TITLE_MARKER = "Tapo Visor PC"
+WINDOW_TITLE_MARKER = "CamPC"
 
 MINI_WIDTH = 460
 MINI_HEIGHT = 290
@@ -150,10 +150,10 @@ def _set_taskbar_props(hwnd: int, ico_path: Path) -> None:
         icon_res = f"{ico_path},0"
         relaunch_cmd = f'"{sys.executable}" "{BASE_DIR / "launch_app.pyw"}"'
         entries = [
-            (5, "TapoVisorPC.App"),            # AppUserModel.ID
+            (5, "CamPC.App"),                  # AppUserModel.ID
             (2, relaunch_cmd),                 # AppUserModel.RelaunchCommand
             (3, icon_res),                     # AppUserModel.RelaunchIconResource
-            (4, "Tapo Visor PC"),              # AppUserModel.RelaunchDisplayNameResource
+            (4, "CamPC"),                      # AppUserModel.RelaunchDisplayNameResource
         ]
         for pid, value in entries:
             pk = pkey(pid)

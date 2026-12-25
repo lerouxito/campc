@@ -95,7 +95,22 @@ const els = {
   closeDiscoverBtn: document.getElementById('closeDiscoverBtn'),
   rescanBtn: document.getElementById('rescanBtn'),
   doneDiscoverBtn: document.getElementById('doneDiscoverBtn'),
+  camAuthMode: document.getElementById('camAuthMode'),
+  camRtspUrlField: document.getElementById('camRtspUrlField'),
+  camCloudFieldset: document.getElementById('camCloudFieldset'),
+  camChannelField: document.getElementById('camChannelField'),
+  probeCameraBtn: document.getElementById('probeCameraBtn'),
+  probeStatus: document.getElementById('probeStatus'),
 };
+
+function syncCameraModalFields() {
+  const mode = els.camAuthMode.value;
+  const isCustom = mode === 'custom_rtsp';
+  const isRtspOnly = mode === 'rtsp' || isCustom;
+  els.camRtspUrlField.hidden = !isCustom;
+  els.camCloudFieldset.hidden = isRtspOnly;
+  els.camChannelField.hidden = isCustom;
+}
 
 let toastTimer = 0;
 function showToast(message) {
@@ -271,7 +286,9 @@ function createCameraCard(cam) {
   title.textContent = cam.name;
   const ipSpan = document.createElement('span');
   ipSpan.className = 'cam-ip';
-  ipSpan.textContent = cam.channel === '1' ? `${cam.ip} · Lente 2` : cam.ip;
+  const modelSuffix = cam.model ? ` · ${cam.model}` : '';
+  ipSpan.textContent = cam.channel === '1' ? `${cam.ip} · Lente 2` : `${cam.ip}${modelSuffix}`;
+  if (cam.model) ipSpan.title = `${cam.ip} — ${cam.model}`;
   titleWrap.append(dragHandle, title, ipSpan);
 
   const headerRight = document.createElement('div');
@@ -376,8 +393,8 @@ function createCameraCard(cam) {
     talkBtn.title = 'Activar micrófono para hablar hacia la cámara';
 
     talkBtn.addEventListener('click', async () => {
-      if (cam.auth_mode === 'rtsp') {
-        showToast('Esta cámara está en modo RTSP. Cámbiala a modo Tapo con Micrófono en ⚙️.');
+      if (cam.auth_mode === 'rtsp' || cam.auth_mode === 'custom_rtsp') {
+        showToast('Esta cámara está en modo RTSP. Cámbiala a modo Tapo/VIGI con Micrófono en ⚙️.');
         return;
       }
       if (!window.isSecureContext) {
@@ -823,32 +840,40 @@ function renderCameras() {
   updateGridMetrics();
 }
 
-function openCameraModal(cam = null, prefillIp = '') {
+function openCameraModal(cam = null, prefillIp = '', prefillOnvifPort = '') {
   els.cameraForm.reset();
+  els.probeStatus.textContent = '';
   if (cam) {
     els.cameraDialogTitle.textContent = `Editar: ${cam.name}`;
     document.getElementById('camId').value = cam.id;
     document.getElementById('camName').value = cam.name;
     document.getElementById('camIp').value = cam.ip;
+    document.getElementById('camModel').value = cam.model || '';
+    document.getElementById('camOnvifPort').value = cam.onvif_port || '';
     document.getElementById('camAuthMode').value = cam.auth_mode || 'sha256';
+    document.getElementById('camRtspUrl').value = cam.rtsp_url || '';
     document.getElementById('camQuality').value = cam.stream_quality || '0';
     document.getElementById('camChannel').value = cam.channel || '0';
     document.getElementById('camRtspUser').value = cam.rtsp_user || '';
     document.getElementById('camHasMic').checked = cam.has_mic !== false;
-    document.getElementById('camHasPtz').checked = cam.has_ptz !== false;
+    document.getElementById('camHasPtz').checked = cam.has_ptz === true;
     document.getElementById('camDoorUrl').value = cam.door_webhook_url || '';
-    els.addLens2Btn.hidden = (cam.channel || '0') === '1';
+    els.addLens2Btn.hidden = (cam.channel || '0') === '1' || cam.auth_mode === 'custom_rtsp';
     els.deleteCameraBtn.hidden = false;
   } else {
-    els.cameraDialogTitle.textContent = 'Agregar Cámara Tapo';
+    els.cameraDialogTitle.textContent = 'Agregar Cámara IP';
     document.getElementById('camId').value = '';
     if (prefillIp) document.getElementById('camIp').value = prefillIp;
+    if (prefillOnvifPort) document.getElementById('camOnvifPort').value = prefillOnvifPort;
+    document.getElementById('camModel').value = '';
+    document.getElementById('camRtspUrl').value = '';
     document.getElementById('camChannel').value = '0';
     document.getElementById('camHasMic').checked = true;
-    document.getElementById('camHasPtz').checked = true;
+    document.getElementById('camHasPtz').checked = false;
     els.addLens2Btn.hidden = true;
     els.deleteCameraBtn.hidden = true;
   }
+  syncCameraModalFields();
   els.cameraDialog.showModal();
 }
 
@@ -901,8 +926,11 @@ async function runDiscovery() {
       const row = document.createElement('div');
       row.className = 'discover-item';
       const info = document.createElement('div');
+      const portsLabel = Array.isArray(dev.ports) ? dev.ports.join(', ') : '';
       info.innerHTML = `<strong>${dev.ip}</strong><div class="cam-ip">${
-        dev.likely_tapo ? 'Compatible con Tapo / ONVIF (puerto 2020)' : 'Puerto RTSP abierto (554)'
+        dev.likely_tapo
+          ? `Compatible con Tapo / ONVIF (puertos: ${portsLabel})`
+          : `Cámara IP ONVIF / RTSP (puertos: ${portsLabel})`
       }</div>`;
       const addBtn = document.createElement('button');
       addBtn.type = 'button';
@@ -910,7 +938,7 @@ async function runDiscovery() {
       addBtn.textContent = 'Usar esta IP';
       addBtn.addEventListener('click', () => {
         els.discoverDialog.close();
-        openCameraModal(null, dev.ip);
+        openCameraModal(null, dev.ip, dev.onvif_port || '');
       });
       row.append(info, addBtn);
       els.discoverList.appendChild(row);
@@ -952,6 +980,46 @@ function bindEvents() {
   els.closeDiscoverBtn.addEventListener('click', () => els.discoverDialog.close());
   els.doneDiscoverBtn.addEventListener('click', () => els.discoverDialog.close());
 
+  els.camAuthMode.addEventListener('change', syncCameraModalFields);
+
+  els.probeCameraBtn.addEventListener('click', async () => {
+    const ip = document.getElementById('camIp').value.trim();
+    const camId = document.getElementById('camId').value || null;
+    if (!ip) {
+      els.probeStatus.textContent = 'Primero escribe la IP de la cámara.';
+      return;
+    }
+    els.probeStatus.textContent = 'Consultando cámara por ONVIF...';
+    els.probeCameraBtn.disabled = true;
+    try {
+      const info = await apiFetch('/api/cameras/probe', {
+        method: 'POST',
+        body: JSON.stringify({
+          id: camId,
+          ip,
+          rtsp_user: document.getElementById('camRtspUser').value.trim(),
+          rtsp_password: document.getElementById('camRtspPw').value,
+          onvif_port: document.getElementById('camOnvifPort').value || null,
+          channel: document.getElementById('camChannel').value,
+        }),
+      });
+      const label = [info.manufacturer, info.model].filter(Boolean).join(' ').trim();
+      if (label) document.getElementById('camModel').value = label;
+      if (info.onvif_port) document.getElementById('camOnvifPort').value = info.onvif_port;
+      document.getElementById('camHasPtz').checked = Boolean(info.has_ptz);
+      if (info.stream_uri && els.camAuthMode.value === 'custom_rtsp') {
+        document.getElementById('camRtspUrl').value = info.stream_uri;
+      }
+      els.probeStatus.textContent = `✓ ${label || 'ONVIF OK'} · Puerto ${info.onvif_port} · PTZ: ${
+        info.has_ptz ? 'Sí (Mover activo)' : 'No (cámara fija)'
+      }`;
+    } catch (err) {
+      els.probeStatus.textContent = `⚠ ${err.message}`;
+    } finally {
+      els.probeCameraBtn.disabled = false;
+    }
+  });
+
   els.cloudKeyForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
@@ -974,7 +1042,10 @@ function bindEvents() {
       id: document.getElementById('camId').value || null,
       name: document.getElementById('camName').value.trim(),
       ip: document.getElementById('camIp').value.trim(),
+      model: document.getElementById('camModel').value.trim(),
+      onvif_port: document.getElementById('camOnvifPort').value || null,
       auth_mode: document.getElementById('camAuthMode').value,
+      rtsp_url: document.getElementById('camRtspUrl').value.trim(),
       stream_quality: document.getElementById('camQuality').value,
       channel: document.getElementById('camChannel').value,
       cloud_password: document.getElementById('camCloudPw').value,

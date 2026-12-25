@@ -1,7 +1,7 @@
 {
-  "name": "Tapo Visor PC",
-  "short_name": "Tapo Visor",
-  "description": "Visor local para cámaras TP-Link Tapo con soporte de doble lente, audio y PTZ.",
+  "name": "CamPC",
+  "short_name": "CamPC",
+  "description": "Visor local multimarca para cámaras IP (Tapo, VIGI, ONVIF y RTSP) con doble lente, grabación MP4, audio y PTZ.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#f1f5f9",

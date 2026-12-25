@@ -1,7 +1,8 @@
-"""Tapo Visor PC - Local server & go2rtc orchestrator.
+"""Universal local IP camera viewer server & go2rtc orchestrator (CamPC).
 
-Serves the web UI on http://localhost:8090, manages cameras.json and go2rtc.yaml,
-supervises bin/go2rtc_windows_amd64.exe, and exposes ONVIF PTZ + LAN discovery APIs.
+Supports TP-Link Tapo (tapo:// with two-way audio), TP-Link VIGI (vigi://),
+dual-lens cameras (e.g. Tapo C246D via RTSP stream1/stream6), and any ONVIF/RTSP
+IP camera brand (Hikvision, Dahua, Reolink, Imou, Amcrest, Axis, etc.).
 """
 
 from __future__ import annotations
@@ -14,7 +15,6 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
 import json
 import mimetypes
-import os
 from pathlib import Path
 import re
 import socket
@@ -76,6 +76,21 @@ def build_stream_uri(cam: dict, global_cloud_pw: str) -> str:
     cloud_pw = cam.get("cloud_password") or global_cloud_pw or ""
     rtsp_user = cam.get("rtsp_user", "").strip()
     rtsp_pw = cam.get("rtsp_password", "")
+    custom_rtsp_url = cam.get("rtsp_url", "").strip()
+
+    if auth_mode == "custom_rtsp":
+        if custom_rtsp_url:
+            if rtsp_user and rtsp_pw and "@" not in custom_rtsp_url:
+                parsed = urllib.parse.urlsplit(custom_rtsp_url)
+                if parsed.scheme and parsed.netloc:
+                    u_enc = urllib.parse.quote(rtsp_user, safe="")
+                    p_enc = urllib.parse.quote(rtsp_pw, safe="")
+                    return urllib.parse.urlunsplit(
+                        (parsed.scheme, f"{u_enc}:{p_enc}@{parsed.netloc}", parsed.path, parsed.query, parsed.fragment)
+                    )
+            return custom_rtsp_url
+        # Fallback if user chose custom_rtsp without filling URL yet
+        auth_mode = "rtsp"
 
     if auth_mode == "rtsp":
         # Tapo dual-lens cameras (e.g. C246D): lens 1 = stream1/stream2, lens 2 = stream6/stream7
@@ -87,24 +102,26 @@ def build_stream_uri(cam: dict, global_cloud_pw: str) -> str:
         pw_enc = urllib.parse.quote(rtsp_pw, safe="")
         return f"rtsp://{user_enc}:{pw_enc}@{ip}:554/{stream_path}"
 
+    scheme = "vigi" if auth_mode == "vigi" else "tapo"
     query = f"channel=1&subtype={quality}" if channel == "1" else f"subtype={quality}"
 
     if auth_mode == "md5":
         digest = hashlib.md5(cloud_pw.encode("utf-8")).hexdigest().upper()
-        return f"tapo://admin:{digest}@{ip}?{query}"
+        return f"{scheme}://admin:{digest}@{ip}?{query}"
 
     if auth_mode == "plain":
         pw_enc = urllib.parse.quote(cloud_pw, safe="")
-        return f"tapo://{pw_enc}@{ip}?{query}"
+        return f"{scheme}://{pw_enc}@{ip}?{query}"
 
-    # Default: sha256 (recommended for modern Tapo firmware)
+    # Default: sha256 (recommended for modern Tapo & VIGI firmware)
     digest = hashlib.sha256(cloud_pw.encode("utf-8")).hexdigest().upper()
-    return f"tapo://admin:{digest}@{ip}?{query}"
+    return f"{scheme}://admin:{digest}@{ip}?{query}"
 
 
 def build_stream_sources(cam: dict, global_cloud_pw: str) -> list[str]:
     sources = [build_stream_uri(cam, global_cloud_pw)]
-    if cam.get("auth_mode", "sha256") != "rtsp" and cam.get("rtsp_user") and cam.get("rtsp_password"):
+    auth_mode = cam.get("auth_mode", "sha256").lower()
+    if auth_mode not in ("rtsp", "custom_rtsp") and cam.get("rtsp_user") and cam.get("rtsp_password"):
         rtsp_cam = dict(cam, auth_mode="rtsp")
         sources.append(build_stream_uri(rtsp_cam, global_cloud_pw))
     return sources
@@ -177,7 +194,6 @@ class Go2RtcManager:
             if not BIN_EXE.exists():
                 raise FileNotFoundError(f"No se encontró {BIN_EXE}")
             creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-            # Ensure no orphaned go2rtc instance from a previous crash holds port 1984
             subprocess.run(
                 ["taskkill", "/F", "/IM", BIN_EXE.name],
                 stdout=subprocess.DEVNULL,
@@ -227,7 +243,6 @@ def get_local_ipv4() -> str | None:
     except OSError:
         candidates = []
 
-    # Prefer physical LAN subnets (192.168.x.x, then 10.x.x.x) over WSL (172.x) or VPN/CGNAT (100.64.x)
     for prefix in ("192.168.", "10."):
         for ip in candidates:
             if ip.startswith(prefix):
@@ -249,7 +264,7 @@ def get_local_ipv4() -> str | None:
 
 def _probe_host(ip: str, timeout: float = 0.35) -> dict | None:
     ports_open = []
-    for port in (2020, 554):
+    for port in (2020, 8800, 554, 8000, 8899):
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         s.settimeout(timeout)
         try:
@@ -261,10 +276,14 @@ def _probe_host(ip: str, timeout: float = 0.35) -> dict | None:
             s.close()
     if not ports_open:
         return None
+    likely_tapo = 2020 in ports_open or 8800 in ports_open
+    onvif_port = next((p for p in (2020, 8000, 8899) if p in ports_open), None)
     return {
         "ip": ip,
         "ports": ports_open,
-        "likely_tapo": 2020 in ports_open,
+        "likely_tapo": likely_tapo,
+        "onvif_port": onvif_port,
+        "has_rtsp": 554 in ports_open,
     }
 
 
@@ -281,7 +300,7 @@ def discover_cameras() -> dict:
             res = fut.result()
             if res:
                 found.append(res)
-    found.sort(key=lambda d: (not d["likely_tapo"], tuple(int(p) for p in d["ip"].split("."))))
+    found.sort(key=lambda d: (not d["likely_tapo"], not d["has_rtsp"], tuple(int(p) for p in d["ip"].split("."))))
     return {"subnet": str(network), "devices": found}
 
 
@@ -294,19 +313,30 @@ def fetch_go2rtc_streams() -> dict:
         return {}
 
 
+def _safe_int(val: object) -> int | None:
+    try:
+        num = int(val)  # type: ignore[arg-type]
+        return num if num > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
 def mask_camera_for_client(cam: dict) -> dict:
     return {
         "id": cam["id"],
         "name": cam["name"],
         "ip": cam["ip"],
+        "model": cam.get("model", ""),
+        "onvif_port": _safe_int(cam.get("onvif_port")),
         "auth_mode": cam.get("auth_mode", "sha256"),
+        "rtsp_url": cam.get("rtsp_url", ""),
         "has_cloud_password": bool(cam.get("cloud_password")),
         "rtsp_user": cam.get("rtsp_user", ""),
         "has_rtsp_password": bool(cam.get("rtsp_password")),
         "stream_quality": str(cam.get("stream_quality", "0")),
         "channel": "1" if str(cam.get("channel", "0")) == "1" else "0",
         "has_mic": bool(cam.get("has_mic", True)),
-        "has_ptz": bool(cam.get("has_ptz", True)),
+        "has_ptz": bool(cam.get("has_ptz", False)),
         "door_webhook_url": cam.get("door_webhook_url", ""),
     }
 
@@ -321,7 +351,6 @@ class TapoViewerHandler(SimpleHTTPRequestHandler):
         super().end_headers()
 
     def log_message(self, format: str, *args) -> None:
-        # Keep console output concise
         pass
 
     def _send_json(self, payload: object, status: int = HTTPStatus.OK) -> None:
@@ -394,9 +423,52 @@ class TapoViewerHandler(SimpleHTTPRequestHandler):
             self._send_json({"ok": True})
             return
 
+        if path == "/api/cameras/probe":
+            ip = str(body.get("ip", "")).strip()
+            user = str(body.get("rtsp_user", "")).strip()
+            pw = str(body.get("rtsp_password", ""))
+            cam_id = body.get("id")
+            channel = "1" if str(body.get("channel", "0")) == "1" else "0"
+            port = _safe_int(body.get("onvif_port"))
+
+            if cam_id and not pw:
+                cfg = load_config()
+                existing = next((c for c in cfg["cameras"] if c["id"] == cam_id), None)
+                if existing:
+                    if not ip:
+                        ip = existing.get("ip", "")
+                    if not user:
+                        user = existing.get("rtsp_user", "")
+                    pw = existing.get("rtsp_password", "")
+                    if not port:
+                        port = _safe_int(existing.get("onvif_port"))
+
+            if not ip:
+                self._send_json({"error": "Ingresa la dirección IP de la cámara primero."}, HTTPStatus.BAD_REQUEST)
+                return
+
+            try:
+                info = onvif_ptz.probe_onvif(ip=ip, username=user, password=pw, port=port)
+                # Dual-lens Tapo C246D exposes PTZ on the whole device, but only Lens 2 moves
+                model_str = str(info.get("model") or "").upper()
+                if "C246D" in model_str:
+                    info["has_ptz"] = (channel == "1")
+                self._send_json(info)
+            except Exception as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_GATEWAY)
+            return
+
         if path == "/api/cameras":
             name = str(body.get("name", "")).strip()
             ip = str(body.get("ip", "")).strip()
+            auth_mode = str(body.get("auth_mode", "sha256")).lower()
+            rtsp_url = str(body.get("rtsp_url", "")).strip()
+
+            if auth_mode == "custom_rtsp" and not ip and rtsp_url:
+                parsed_rtsp = urllib.parse.urlsplit(rtsp_url)
+                if parsed_rtsp.hostname:
+                    ip = parsed_rtsp.hostname
+
             if not name or not ip:
                 self._send_json(
                     {"error": "El nombre y la dirección IP son obligatorios."},
@@ -422,21 +494,27 @@ class TapoViewerHandler(SimpleHTTPRequestHandler):
                         "id": unique_id,
                         "name": name,
                         "ip": ip,
-                        "auth_mode": body.get("auth_mode", "sha256"),
+                        "model": str(body.get("model", "")).strip(),
+                        "onvif_port": _safe_int(body.get("onvif_port")),
+                        "auth_mode": auth_mode,
+                        "rtsp_url": rtsp_url,
                         "cloud_password": str(body.get("cloud_password") or ""),
                         "rtsp_user": str(body.get("rtsp_user") or "").strip(),
                         "rtsp_password": str(body.get("rtsp_password") or ""),
                         "stream_quality": str(body.get("stream_quality", "0")),
                         "channel": "1" if str(body.get("channel", "0")) == "1" else "0",
-                        "has_mic": bool(body.get("has_mic", True)),
-                        "has_ptz": bool(body.get("has_ptz", True)),
+                        "has_mic": bool(body.get("has_mic", auth_mode not in ("rtsp", "custom_rtsp"))),
+                        "has_ptz": bool(body.get("has_ptz", False)),
                         "door_webhook_url": str(body.get("door_webhook_url") or "").strip(),
                     }
                     cameras.append(record)
                 else:
                     existing["name"] = name
                     existing["ip"] = ip
-                    existing["auth_mode"] = body.get("auth_mode", existing.get("auth_mode", "sha256"))
+                    existing["model"] = str(body.get("model", existing.get("model", ""))).strip()
+                    existing["onvif_port"] = _safe_int(body.get("onvif_port", existing.get("onvif_port")))
+                    existing["auth_mode"] = auth_mode
+                    existing["rtsp_url"] = rtsp_url
                     if body.get("cloud_password"):
                         existing["cloud_password"] = str(body["cloud_password"])
                     elif body.get("clear_cloud_password"):
@@ -447,7 +525,7 @@ class TapoViewerHandler(SimpleHTTPRequestHandler):
                     existing["stream_quality"] = str(body.get("stream_quality", "0"))
                     existing["channel"] = "1" if str(body.get("channel", existing.get("channel", "0"))) == "1" else "0"
                     existing["has_mic"] = bool(body.get("has_mic", True))
-                    existing["has_ptz"] = bool(body.get("has_ptz", True))
+                    existing["has_ptz"] = bool(body.get("has_ptz", False))
                     existing["door_webhook_url"] = str(body.get("door_webhook_url", "")).strip()
                     record = existing
 
@@ -506,14 +584,17 @@ class TapoViewerHandler(SimpleHTTPRequestHandler):
                     "id": unique_id,
                     "name": lens2_name,
                     "ip": src_ip,
+                    "model": src_cam.get("model", ""),
+                    "onvif_port": _safe_int(src_cam.get("onvif_port")),
                     "auth_mode": src_cam.get("auth_mode", "sha256"),
+                    "rtsp_url": "",
                     "cloud_password": src_cam.get("cloud_password", ""),
                     "rtsp_user": src_cam.get("rtsp_user", ""),
                     "rtsp_password": src_cam.get("rtsp_password", ""),
                     "stream_quality": str(src_cam.get("stream_quality", "0")),
                     "channel": "1",
-                    "has_mic": bool(src_cam.get("has_mic", True)),
-                    "has_ptz": bool(src_cam.get("has_ptz", True)),
+                    "has_mic": bool(src_cam.get("has_mic", False)),
+                    "has_ptz": True,
                     "door_webhook_url": "",
                 }
                 cameras.append(record)
@@ -571,6 +652,7 @@ class TapoViewerHandler(SimpleHTTPRequestHandler):
                     password=cam["rtsp_password"],
                     x=float(body.get("x", 0.0)),
                     y=float(body.get("y", 0.0)),
+                    port=_safe_int(cam.get("onvif_port")),
                 )
                 self._send_json(res)
             except Exception as exc:
@@ -589,6 +671,7 @@ class TapoViewerHandler(SimpleHTTPRequestHandler):
                     ip=cam["ip"],
                     username=cam["rtsp_user"],
                     password=cam["rtsp_password"],
+                    port=_safe_int(cam.get("onvif_port")),
                 )
                 self._send_json(res)
             except Exception as exc:
@@ -655,7 +738,7 @@ def main() -> None:
     time.sleep(0.6)
 
     server = ThreadingHTTPServer((HTTP_HOST, HTTP_PORT), TapoViewerHandler)
-    print(f"Tapo Visor PC activo en http://localhost:{HTTP_PORT}")
+    print(f"CamPC activo en http://localhost:{HTTP_PORT}")
     print("Presiona Ctrl+C para detener.")
     try:
         server.serve_forever()
