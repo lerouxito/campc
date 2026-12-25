@@ -265,11 +265,18 @@ body {
 }
 
 .camera-grid.grid-2 {
-  grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .camera-grid.grid-3 {
-  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+@media (max-width: 780px) {
+  .camera-grid.grid-2,
+  .camera-grid.grid-3 {
+    grid-template-columns: 1fr;
+  }
 }
 
 .camera-grid.grid-4 {
